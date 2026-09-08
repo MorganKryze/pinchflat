@@ -104,6 +104,89 @@ defmodule Pinchflat.Downloading.DownloadErrorsTest do
     end
   end
 
+  describe "the region block, and why it is not a verdict on the video" do
+    # Copied from production logs, 2026-09-08. The 429 above the verdict is part of it:
+    # a blob carries whatever yt-dlp printed on the way.
+    @geo "WARNING: [youtube] Uj_u8wqwkwE: Unable to download webpage: HTTP Error 429: Too Many Requests\nERROR: [youtube] Uj_u8wqwkwE: The uploader has not made this video available in your country\nThis video is available in Andorra, Angola, Belgium, Switzerland, France, Luxembourg, Monaco"
+
+    test "is recognised, and named" do
+      # Nameless, a run of these looks like a catalogue rotting. Named, it says the exit
+      # is in the wrong place - which is the whole diagnosis.
+      assert DownloadErrors.classify(@geo) == :geo_blocked
+      assert DownloadErrors.label(@geo) == "Blocked in this region"
+    end
+
+    test "is retryable and never permanent" do
+      # The same request answers from a region the uploader allowed.
+      assert DownloadErrors.retryable?(@geo)
+      refute DownloadErrors.permanent?(@geo)
+    end
+
+    test "the list of allowed countries does not match the pattern" do
+      # The blob says both "not made this video available in your country" and "This video
+      # is available in <list>". A pattern of "available in" would match the second, which
+      # decides nothing.
+      refute DownloadErrors.classify("This video is available in Belgium, France") == :geo_blocked
+    end
+
+    test "cookies cannot move you to another country" do
+      refute DownloadErrors.fixable_with_cookies?(@geo)
+    end
+  end
+
+  describe "a private video" do
+    @private_bare "ERROR: [youtube] 6ca6K0QJVcg: Private video"
+    @private_full "ERROR: [youtube] HfQsOOCpvUM: Private video. Sign in if you\u2019ve been granted access to this video."
+
+    test "is recognised in both the forms yt-dlp writes" do
+      # Without an entry it was `:unknown`, so retryable, so tried twenty times. Three
+      # items were looping on it in production before this existed.
+      assert DownloadErrors.classify(@private_bare) == :private
+      assert DownloadErrors.classify(@private_full) == :private
+    end
+
+    test "is permanent, and unambiguously so" do
+      # Unlike `Video unavailable`, this string means one thing. That is exactly why it
+      # can be permanent and that one cannot.
+      refute DownloadErrors.retryable?(@private_bare)
+      assert DownloadErrors.permanent?(@private_bare)
+    end
+
+    test "is worth a retry with cookies" do
+      assert DownloadErrors.fixable_with_cookies?(@private_full)
+    end
+  end
+
+  describe "permanent?/1 - the half that was fused to retryable?/1" do
+    test "an unavailable video stops the retries WITHOUT being abandoned" do
+      # The regression test for 2026-09-08. YouTube says `Video unavailable` for a deleted
+      # video and for a region-blocked one alike: sixteen live videos were set aside for
+      # good in twenty minutes because this was gated on `retryable?/1`.
+      refute DownloadErrors.retryable?(@unavailable)
+      refute DownloadErrors.permanent?(@unavailable)
+    end
+
+    test "the unambiguous verdicts are still permanent" do
+      assert DownloadErrors.permanent?(@your_age)
+      assert DownloadErrors.permanent?(@members)
+    end
+
+    test "nothing retryable is permanent" do
+      # A contradiction here would mean setting aside something the worker still intends
+      # to retry.
+      for %{key: key, retryable: retryable, permanent: permanent} <- DownloadErrors.all() do
+        refute retryable && permanent, "#{key} is both retryable and permanent"
+      end
+    end
+
+    test "an unknown failure is neither" do
+      # Retried now, reconsidered later, abandoned never. Reconsidering costs a request;
+      # abandoning wrongly costs the video.
+      assert DownloadErrors.retryable?("HTTP Error 500")
+      refute DownloadErrors.permanent?("HTTP Error 500")
+    end
+  end
+
   describe "the patterns themselves" do
     test "are ASCII, so SQL and Elixir cannot disagree about them" do
       # `throttle_failures_since/1` matches in SQL, where the normalising in `find/1` is

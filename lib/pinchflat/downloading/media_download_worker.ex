@@ -184,15 +184,20 @@ defmodule Pinchflat.Downloading.MediaDownloadWorker do
     end
   end
 
-  # A deleted video, a private one, one behind an age gate: upstream tries each of these
-  # again at every index, forever, and clearing them is a click per media item. Enabling
-  # this takes them out of rotation on the failure itself, with the reason recorded, so
-  # the backlog empties itself rather than needing a button.
+  # A private video, one behind an age gate, a members-only one: upstream tries each of
+  # these again at every index, forever, and clearing them is a click per media item.
+  # Enabling this takes them out of rotation on the failure itself, with the reason
+  # recorded, so the backlog empties itself rather than needing a button.
   #
   # Off by default, and reasonably so: a video can be un-privated and an age restriction
   # can be lifted, so "never look again" is a real choice and not obviously the right one.
+  #
+  # ⚠️ It asks `permanent?/1`, NOT `retryable?/1`, and the difference is not cosmetic.
+  # `Video unavailable` stops the retries and is still not permanent, because YouTube says
+  # it for a deleted video and for a region-blocked one alike. Gating this on `retryable?`
+  # abandoned sixteen live videos in twenty minutes on 2026-09-08.
   defp maybe_set_aside(media_item, message) do
-    if Settings.get!(:set_aside_permanent_failures) do
+    if Settings.get!(:set_aside_permanent_failures) && DownloadErrors.permanent?(message) do
       reason = DownloadErrors.label(message) || "Permanent download failure"
 
       Media.update_media_item(media_item, %{prevent_download: true, blocked_reason: reason})

@@ -252,6 +252,23 @@ defmodule Pinchflat.Downloading.MediaDownloadWorkerTest do
       refute Media.get_media_item!(media_item.id).prevent_download
     end
 
+    test "stops retrying an unavailable video WITHOUT abandoning it", %{media_item: media_item} do
+      Settings.set(set_aside_permanent_failures: true)
+
+      expect(YtDlpRunnerMock, :run, 2, fn
+        _url, :get_downloadable_status, _opts, _ot, _addl -> {:ok, "{}"}
+        _url, :download, _opts, _ot, _addl -> {:error, "Video unavailable", 1}
+      end)
+
+      perform_job(MediaDownloadWorker, %{id: media_item.id, quality_upgrade?: true})
+
+      # The regression test for 2026-09-08. YouTube says `Video unavailable` both for a
+      # deleted video and for one blocked where the request came from; this gate used to
+      # be `retryable?/1`, and sixteen live videos were set aside for good in twenty
+      # minutes. Stop asking now, reconsider at the next index.
+      refute Media.get_media_item!(media_item.id).prevent_download
+    end
+
     test "does not set the job to retryable if the video is age-restricted", %{media_item: media_item} do
       expect(YtDlpRunnerMock, :run, 2, fn
         _url, :get_downloadable_status, _opts, _ot, _addl -> {:ok, "{}"}

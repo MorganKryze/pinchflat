@@ -32,6 +32,18 @@ defmodule Pinchflat.Downloading.DownloadErrors do
 
     * `retryable` - whether trying again could ever work. False means the worker stops
       rather than spending attempts on something that cannot succeed.
+    * `permanent` - whether to give up on the media item for good, not just for this run.
+      This used to be `retryable`'s other half, and that was wrong: `Video unavailable` is
+      what YouTube says for a deleted video AND for one that is merely blocked where the
+      request came from. Measured 2026-09-08: eighteen failures in twenty minutes, sixteen
+      of them carrying nothing but that string, and every one of them played back when
+      asked from another exit. They had already been set aside for good.
+
+      So the two questions are separated. `retryable` answers "is another attempt worth
+      spending now"; `permanent` answers "will another attempt ever be worth spending".
+      An unrecognised message is neither retried forever nor abandoned: it stops now and
+      the next index reconsiders it. Reconsidering costs one request; abandoning wrongly
+      costs the video.
     * `fixable_with_cookies` - whether the download is worth retrying with the user's
       cookies attached. Cookies cannot lift a block on an address, so a throttle is not
       in this column: retrying one with cookies spends twice the requests during a block
@@ -46,6 +58,10 @@ defmodule Pinchflat.Downloading.DownloadErrors do
   # sits above a throttle on a real instance. A throttle is listed first for that reason:
   # it is the only one of these that is not a verdict on the video, so when both are in
   # the text it is the one that explains why nothing was downloaded. There is a test.
+  #
+  # The two that are not verdicts on the video come first, for the reason above: a throttle
+  # and a region block both explain why nothing was downloaded, whatever else the blob says
+  # about the video itself.
   @errors [
     %{
       key: :throttled,
@@ -54,6 +70,21 @@ defmodule Pinchflat.Downloading.DownloadErrors do
       pattern: "not a bot",
       label: "Throttled by YouTube",
       retryable: true,
+      permanent: false,
+      fixable_with_cookies: false
+    },
+    %{
+      key: :geo_blocked,
+      # "The uploader has not made this video available in your country". Not "available
+      # in", which also opens the list of countries where it IS available, in the same blob.
+      #
+      # A verdict on the EXIT, not on the video: the same request answers from a region the
+      # uploader allowed. Naming it is the point - a run of these means the tunnel is in the
+      # wrong place, and that diagnosis took an hour when the failures were nameless.
+      pattern: "available in your country",
+      label: "Blocked in this region",
+      retryable: true,
+      permanent: false,
       fixable_with_cookies: false
     },
     %{
@@ -61,6 +92,7 @@ defmodule Pinchflat.Downloading.DownloadErrors do
       pattern: "Sign in to confirm your age",
       label: "Age restricted",
       retryable: false,
+      permanent: true,
       fixable_with_cookies: true
     },
     %{
@@ -68,13 +100,30 @@ defmodule Pinchflat.Downloading.DownloadErrors do
       pattern: "available to this channel",
       label: "Members only",
       retryable: false,
+      permanent: true,
+      fixable_with_cookies: true
+    },
+    %{
+      key: :private,
+      # "Private video. Sign in if you've been granted access to this video." Unambiguous,
+      # unlike the one below - which is exactly why it can be permanent and that one cannot.
+      # Without this entry it was `:unknown`, so retryable, so tried twenty times.
+      pattern: "Private video",
+      label: "Private video",
+      retryable: false,
+      permanent: true,
       fixable_with_cookies: true
     },
     %{
       key: :unavailable,
+      # ⚠️ The ambiguous one. YouTube says this both for a video that is gone and for one
+      # blocked where the request came from - see `permanent` in the moduledoc. Stop asking
+      # now, but never give up on it: only the next index, possibly from another exit, can
+      # tell the two apart.
       pattern: "Video unavailable",
       label: "Video unavailable",
       retryable: false,
+      permanent: false,
       fixable_with_cookies: false
     }
   ]
@@ -116,6 +165,21 @@ defmodule Pinchflat.Downloading.DownloadErrors do
     case find(message) do
       nil -> true
       error -> error.retryable
+    end
+  end
+
+  @doc """
+  Whether to give up on this media item for good.
+
+  Unknown messages are NOT permanent, for the same reason they are retryable: the cost of
+  reconsidering is one request, and the cost of abandoning wrongly is the video.
+
+  Returns boolean()
+  """
+  def permanent?(message) do
+    case find(message) do
+      nil -> false
+      error -> error.permanent
     end
   end
 
