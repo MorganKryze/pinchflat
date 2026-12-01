@@ -59,7 +59,7 @@ jobs:
           # (dependabot-core#5541), so this pin would rot in silence. The
           # buildkit-pin job in pins.yml is what stops that: it runs weekly and
           # fails when buildx-stable-1 has moved past it.
-          driver-opts: image=mirror.gcr.io/moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8 # buildx-stable-1
+          driver-opts: image=mirror.gcr.io/moby/buildkit@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c # buildx-stable-1
 
       - name: Build docker image
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7
