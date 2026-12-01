@@ -185,8 +185,29 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilder do
       "source_collection_name" => source.collection_name,
       "source_collection_type" => to_string(source.collection_type),
       "media_playlist_index" => pad_int(media_item_with_preloads.playlist_index),
-      "media_upload_date_index" => pad_int(media_item_with_preloads.upload_date_index)
+      "media_upload_date_index" => render_upload_date_index(media_item_with_preloads.upload_date_index)
     }
+  end
+
+  # A channel numbers a day's videos down from 99, so its 101st video of the day is -1,
+  # and `s2013e1007-1` reads to a media centre as a second version of `s2013e1007`.
+  # Only negative values change: a file is recognised by its path, so re-rendering
+  # 0..99 would download the whole library again. -1 becomes 999, -54 becomes 946,
+  # and the width grows only when three digits run out (-901 becomes 9099).
+  defp render_upload_date_index(index) when is_integer(index) and index < 0 do
+    render_negative_index(index, 3)
+  end
+
+  defp render_upload_date_index(index), do: pad_int(index)
+
+  defp render_negative_index(index, width) do
+    value = Integer.pow(10, width) + index
+
+    if value >= Integer.pow(10, width - 1) do
+      Integer.to_string(value)
+    else
+      render_negative_index(index, width + 1)
+    end
   end
 
   # I don't love the string manipulation here, but what can ya' do.

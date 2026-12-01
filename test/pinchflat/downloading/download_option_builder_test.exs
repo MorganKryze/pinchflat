@@ -7,6 +7,7 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilderTest do
   alias Pinchflat.Sources
   alias Pinchflat.Profiles
   alias Pinchflat.Utils.FilesystemUtils
+  alias Pinchflat.Metadata.NfoBuilder
   alias Pinchflat.Downloading.DownloadOptionBuilder
 
   setup do
@@ -40,6 +41,63 @@ defmodule Pinchflat.Downloading.DownloadOptionBuilderTest do
       assert {:ok, res} = DownloadOptionBuilder.build(media_item)
 
       assert {:output, "/tmp/test/media/99.%(ext)s"} in res
+    end
+
+    test "renders upload_date_index 0 to 99 and above exactly as before", %{media_item: media_item} do
+      media_item =
+        update_media_profile_attribute(media_item, %{output_path_template: "{{ media_upload_date_index }}.%(ext)s"})
+
+      for {index, rendered} <- [{0, "00"}, {7, "07"}, {99, "99"}, {104, "104"}] do
+        assert {:ok, res} = DownloadOptionBuilder.build(%{media_item | upload_date_index: index})
+
+        assert {:output, "/tmp/test/media/#{rendered}.%(ext)s"} in res
+      end
+    end
+
+    # The day a channel publishes more than 100 videos, its index goes below zero.
+    test "renders a negative upload_date_index without a hyphen", %{media_item: media_item} do
+      media_item =
+        update_media_profile_attribute(media_item, %{output_path_template: "{{ media_upload_date_index }}.%(ext)s"})
+
+      for {index, rendered} <- [{-1, "999"}, {-54, "946"}, {-900, "100"}, {-901, "9099"}, {-9000, "1000"}] do
+        assert {:ok, res} = DownloadOptionBuilder.build(%{media_item | upload_date_index: index})
+
+        assert {:output, "/tmp/test/media/#{rendered}.%(ext)s"} in res
+      end
+    end
+
+    test "gives an NFO a whole episode number when the index is negative", %{media_item: media_item} do
+      # Before, `s2013e1007-1` gave <episode>1007</episode>, shared by every video past
+      # the hundredth that day. The path here is the one the builder renders, not a copy.
+      media_item =
+        update_media_profile_attribute(media_item, %{
+          output_path_template: "s2013e1007{{ media_upload_date_index }}.%(ext)s"
+        })
+
+      assert {:ok, res} = DownloadOptionBuilder.build(%{media_item | upload_date_index: -1})
+      assert {:output, "/tmp/test/media/s2013e1007999.%(ext)s"} in res
+
+      nfo_filepath =
+        Path.join([
+          Application.get_env(:pinchflat, :tmpfile_directory),
+          "upload_date_index",
+          String.replace(Path.basename(res[:output]), "%(ext)s", "nfo")
+        ])
+
+      on_exit(fn -> File.rm(nfo_filepath) end)
+
+      metadata = %{
+        "title" => "title",
+        "uploader" => "uploader",
+        "id" => "id",
+        "description" => "description",
+        "upload_date" => "20131007"
+      }
+
+      nfo = File.read!(NfoBuilder.build_and_store_for_media_item(nfo_filepath, metadata))
+
+      assert String.contains?(nfo, "<season>2013</season>")
+      assert String.contains?(nfo, "<episode>1007999</episode>")
     end
 
     test "uses source's output override if present", %{media_item: media_item} do
